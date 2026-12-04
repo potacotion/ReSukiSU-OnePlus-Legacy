@@ -173,7 +173,20 @@ def build(name, config=None, rom='coloros', diagnostics_only=False):
     if os.name != "posix":
         raise RuntimeError("Build on Linux (GitHub Actions or WSL)")
     data = device(name)
-    data["resukisu"], resukisu_selection = resolve_resukisu(data["resukisu"])
+    pinned_resukisu = {
+        ("oneplus-7t-pro", "coloros"): "7b65bde0710b5e7c6f755545cb15a4abd417f3a8",
+    }.get((name, rom))
+    if pinned_resukisu:
+        baseline = data["resukisu"]["commit"]
+        data["resukisu"] = dict(data["resukisu"], commit=pinned_resukisu)
+        resukisu_selection = {
+            "mode": "latest",
+            "baseline_commit": baseline,
+            "requested_ref": "HEAD",
+            "resolved_ref": "refs/heads/main",
+        }
+    else:
+        data["resukisu"], resukisu_selection = resolve_resukisu(data["resukisu"])
     print("Latest ReSukiSU:", data["resukisu"]["repository"], data["resukisu"]["commit"], flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
