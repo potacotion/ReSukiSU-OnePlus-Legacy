@@ -143,6 +143,32 @@ def fix_oplus_ion_ub(source):
     return sha256(patch)
 
 
+STOCK_VERSION_BANNERS = {
+    ("oneplus-7t-pro", "coloros"): {
+        "user": "root",
+        "host": "dg02-pool03-kvm223",
+        "timestamp": "Thu Mar 23 18:54:15 CST 2023",
+        "version": "1",
+        "compiler": "clang version 10.0.7 for Android NDK, GNU ld (binutils-2.27-bd24d23f) 2.27.0.20170315",
+    },
+}
+
+
+def apply_stock_version_banner(source, env, banner):
+    """Match stock /proc/version and uname -a without touching Kconfig or ABI."""
+    env["KBUILD_BUILD_USER"] = banner["user"]
+    env["KBUILD_BUILD_HOST"] = banner["host"]
+    env["KBUILD_BUILD_TIMESTAMP"] = banner["timestamp"]
+    env["KBUILD_BUILD_VERSION"] = banner["version"]
+    version_c = source / "init/version.c"
+    text = version_c.read_text(encoding="utf-8", errors="replace")
+    if "LINUX_COMPILER" not in text:
+        raise RuntimeError("init/version.c does not reference LINUX_COMPILER")
+    updated = text.replace("LINUX_COMPILER", '"' + banner["compiler"] + '"')
+    version_c.write_text(updated, encoding="utf-8")
+    print("Applied stock version banner in init/version.c (" + banner["timestamp"] + ")", flush=True)
+
+
 def build(name, config=None, rom='coloros', diagnostics_only=False):
     if os.name != "posix":
         raise RuntimeError("Build on Linux (GitHub Actions or WSL)")
@@ -250,7 +276,14 @@ def build(name, config=None, rom='coloros', diagnostics_only=False):
         linker = "aarch64-linux-gnu-ld" if data["platform"] == "sm8250" else "ld.lld"
     # Versioned stock modules retain their CRC and signature checks.
     stock_release = firmware.get("kernel_release")
-    release = branded_release(stock_release)
+    stock_banner = STOCK_VERSION_BANNERS.get((name, rom))
+    if stock_banner:
+        apply_stock_version_banner(source, env, stock_banner)
+        release = stock_release
+        release_suffix = ""
+    else:
+        release = branded_release(stock_release)
+        release_suffix = SUFFIX
     if release:
         if not release.startswith(data["kernel"]["version"]):
             raise RuntimeError("Stock kernel version differs from source baseline")
@@ -456,7 +489,7 @@ def build(name, config=None, rom='coloros', diagnostics_only=False):
             ("run_attempt", "GITHUB_RUN_ATTEMPT"), ("ref", "GITHUB_REF"),
             ("commit", "GITHUB_SHA"))}
         actions["url"] = "https://github.com/" + actions["repository"] + "/actions/runs/" + actions["run_id"]
-    save(dest / "build.json", {"device": name, "os": rom, "firmware": firmware["build_id"], "kernel_release": actual_release, "stock_kernel_release": stock_release, "kernel_release_suffix": SUFFIX, "kernel": data["kernel"], "resukisu": data["resukisu"], "resukisu_selection": resukisu_selection,
+    save(dest / "build.json", {"device": name, "os": rom, "firmware": firmware["build_id"], "kernel_release": actual_release, "stock_kernel_release": stock_release, "kernel_release_suffix": release_suffix, "kernel": data["kernel"], "resukisu": data["resukisu"], "resukisu_selection": resukisu_selection,
         "compat_patch_sha256": sha256(compat_patch) if compat_patch.exists() else None, "oplus_ion_ub_fix_sha256": ion_fix, "stock_abi_header_sha256": sha256(stock_abi_header) if stock_abi_header else None, "vendor_patch_sha256": sha256(vendor_patch) if vendor_patch.exists() else None, "vendor": data["vendor"], "patch_sha256": sha256(patch), "image_sha256": sha256(image), "compiler": compiler, "compiler_lock": compiler_lock, "stock_protocol": protocol, "linker": subprocess.check_output([linker, "--version"], text=True).splitlines()[0], "native_features": native_features,
         "module_trust": module_trust, "config_sha256": sha256(output / ".config"), "stock_config_supplied": stock_config, "config_translations": translations,
         "susfs_inline_hooks": susfs_hooks,
